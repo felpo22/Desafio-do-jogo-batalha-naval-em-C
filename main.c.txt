@@ -1,0 +1,259 @@
+main.c
+
+/*
+ Batalha Naval - Trabalho em C
+ Autor: Gerado por ChatGPT
+ Descrição: Simula jogabilidade de Batalha Naval usando vetores e matrizes.
+ - Tabuleiro 8x8
+ - Navios representados por array de estruturas (vetores)
+ - Áreas de habilidades especiais representadas por uma matriz adicional
+ - Jogador vs CPU (CPU posiciona aleatoriamente)
+ - Habilidades especiais: Sonar (revela adjacentes), Tiro Duplo (dois tiros na rodada), Reparo (anula um acerto)
+
+ Como compilar: gcc -o batalha_naval batalha_naval.c
+ Como executar: ./batalha_naval
+*/
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <string.h>
+
+#define N 8
+#define MAX_NAVIOS 5
+
+typedef struct {
+    int tamanho;
+    int linha;
+    int coluna;
+    int horizontal; // 1 = horizontal, 0 = vertical
+    int vivo;       // 1 = ainda tem partes não atingidas
+    int partes_vivas;
+    char simbolo;   // para exibição (A, B, C...)
+} Navio;
+
+// Tabuleiros: 0 = vazio, 1 = navio, 2 = tiro com água, 3 = tiro com acerto, 4 = reparo
+int jogador[N][N];
+int cpu[N][N];
+int vis_jogador[N][N];
+int habilidades[N][N]; // 0 = normal, 1 = SONAR, 2 = TIRO_DUPLO, 3 = REPARO
+
+Navio navios_jogador[MAX_NAVIOS];
+Navio navios_cpu[MAX_NAVIOS];
+
+// ======= PROTÓTIPOS =======
+void inicializar();
+void imprimir_tabuleiro(int tab[N][N], int mostrar_navios);
+void colocar_navios_auto(int tab[N][N], Navio navios[MAX_NAVIOS]);
+int cabe_navio(int tab[N][N], int l, int c, int tam, int horiz);
+void marcar_navio(int tab[N][N], Navio *nv);
+void distribuir_habilidades();
+void jogar();
+int tentativa_tiro(int tab[N][N], Navio navios[MAX_NAVIOS], int l, int c);
+void atualizar_status_navios(Navio navios[MAX_NAVIOS]);
+void revelar_sonar(int tab_visivel[N][N], int tab_real[N][N], int l, int c);
+void instrucoes();
+
+// ======= FUNÇÃO PRINCIPAL =======
+int main() {
+    srand((unsigned)time(NULL));
+    inicializar();
+    instrucoes();
+    jogar();
+    return 0;
+}
+
+// ======= FUNÇÕES =======
+
+void instrucoes() {
+    printf("BATALHA NAVAL - Versao para trabalho em C\\n");
+    printf("Tabuleiro %dx%d. Coordenadas: letras a-h para colunas e numeros 1-8 para linhas.\\n", N, N);
+    printf("Habilidades especiais estao espalhadas aleatoriamente no tabuleiro do CPU.\\n");
+    printf("Habilidades:\\n  SONAR: revela celulas adjacentes.\\n  TIRO_DUPLO: ganha um segundo tiro.\\n  REPARO: anula o proximo acerto.\\n\\n");
+}
+
+void inicializar() {
+    memset(jogador, 0, sizeof(jogador));
+    memset(cpu, 0, sizeof(cpu));
+    memset(vis_jogador, 0, sizeof(vis_jogador));
+    memset(habilidades, 0, sizeof(habilidades));
+
+    int tamanhos[MAX_NAVIOS] = {5, 4, 3, 3, 2};
+    for (int i = 0; i < MAX_NAVIOS; i++) {
+        navios_jogador[i].tamanho = tamanhos[i];
+        navios_jogador[i].simbolo = 'A' + i;
+        navios_jogador[i].vivo = 1;
+        navios_jogador[i].partes_vivas = tamanhos[i];
+
+        navios_cpu[i].tamanho = tamanhos[i];
+        navios_cpu[i].simbolo = 'a' + i;
+        navios_cpu[i].vivo = 1;
+        navios_cpu[i].partes_vivas = tamanhos[i];
+    }
+
+    printf("Posicionar navios manualmente (m) ou automaticamente (a)? ");
+    char op = 'a';
+    scanf(" %c", &op);
+
+    if (op == 'm' || op == 'M') {
+        for (int i = 0; i < MAX_NAVIOS; i++) {
+            int ok = 0;
+            while (!ok) {
+                imprimir_tabuleiro(jogador, 1);
+                printf("Coloque o navio %c (tamanho %d). Exemplo: b2 h\\n", navios_jogador[i].simbolo, navios_jogador[i].tamanho);
+                char col_ch; int lin; char hv;
+                scanf(" %c%d %c", &col_ch, &lin, &hv);
+                int c = col_ch - 'a';
+                int l = lin - 1;
+                int horiz = (hv == 'h' || hv == 'H');
+                if (c < 0 || c >= N || l < 0 || l >= N) { printf("Coordenada invalida.\\n"); continue; }
+                if (cabe_navio(jogador, l, c, navios_jogador[i].tamanho, horiz)) {
+                    navios_jogador[i].linha = l;
+                    navios_jogador[i].coluna = c;
+                    navios_jogador[i].horizontal = horiz;
+                    marcar_navio(jogador, &navios_jogador[i]);
+                    ok = 1;
+                } else printf("Nao cabe ai.\\n");
+            }
+        }
+    } else colocar_navios_auto(jogador, navios_jogador);
+
+    colocar_navios_auto(cpu, navios_cpu);
+    distribuir_habilidades();
+}
+
+void imprimir_tabuleiro(int tab[N][N], int mostrar_navios) {
+    printf("   a  b  c  d  e  f  g  h\\n");
+    for (int i = 0; i < N; i++) {
+        printf("%2d ", i + 1);
+        for (int j = 0; j < N; j++) {
+            char ch = '~';
+            if (tab[i][j] == 1) ch = (mostrar_navios ? 'N' : '~');
+            else if (tab[i][j] == 2) ch = 'o';
+            else if (tab[i][j] == 3) ch = 'X';
+            printf(" %c ", ch);
+        }
+        printf("\\n");
+    }
+}
+
+int cabe_navio(int tab[N][N], int l, int c, int tam, int horiz) {
+    if (horiz) {
+        if (c + tam > N) return 0;
+        for (int j = c; j < c + tam; j++) if (tab[l][j] != 0) return 0;
+    } else {
+        if (l + tam > N) return 0;
+        for (int i = l; i < l + tam; i++) if (tab[i][c] != 0) return 0;
+    }
+    return 1;
+}
+
+void marcar_navio(int tab[N][N], Navio *nv) {
+    if (nv->horizontal)
+        for (int j = nv->coluna; j < nv->coluna + nv->tamanho; j++) tab[nv->linha][j] = 1;
+    else
+        for (int i = nv->linha; i < nv->linha + nv->tamanho; i++) tab[i][nv->coluna] = 1;
+}
+
+void colocar_navios_auto(int tab[N][N], Navio navios[MAX_NAVIOS]) {
+    for (int i = 0; i < MAX_NAVIOS; i++) {
+        while (1) {
+            int horiz = rand() % 2;
+            int l = rand() % N;
+            int c = rand() % N;
+            if (cabe_navio(tab, l, c, navios[i].tamanho, horiz)) {
+                navios[i].linha = l;
+                navios[i].coluna = c;
+                navios[i].horizontal = horiz;
+                marcar_navio(tab, &navios[i]);
+                break;
+            }
+        }
+    }
+}
+
+void distribuir_habilidades() {
+    int total = 6;
+    while (total > 0) {
+        int l = rand() % N;
+        int c = rand() % N;
+        if (habilidades[l][c] == 0 && cpu[l][c] == 0) {
+            habilidades[l][c] = (rand() % 3) + 1;
+            total--;
+        }
+    }
+}
+
+void jogar() {
+    int turno = 0;
+    while (1) {
+        atualizar_status_navios(navios_jogador);
+        atualizar_status_navios(navios_cpu);
+        int j_afundou = 1, c_afundou = 1;
+        for (int i = 0; i < MAX_NAVIOS; i++) {
+            if (navios_jogador[i].vivo) j_afundou = 0;
+            if (navios_cpu[i].vivo) c_afundou = 0;
+        }
+        if (j_afundou || c_afundou) {
+            printf(j_afundou ? "CPU venceu!\\n" : "Voce venceu!\\n");
+            break;
+        }
+
+        if (turno == 0) {
+            printf("\\nSeu tabuleiro:\\n");
+            imprimir_tabuleiro(jogador, 1);
+            printf("\\nInimigo (visível):\\n");
+            imprimir_tabuleiro(vis_jogador, 0);
+
+            printf("Escolha um alvo (ex: b3): ");
+            char col_ch; int lin;
+            scanf(" %c%d", &col_ch, &lin);
+            int c = col_ch - 'a', l = lin - 1;
+
+            if (c < 0 || c >= N || l < 0 || l >= N) { printf("Invalido.\\n"); continue; }
+            int res = tentativa_tiro(cpu, navios_cpu, l, c);
+            vis_jogador[l][c] = (res == 1) ? 3 : 2;
+
+            if (habilidades[l][c]) {
+                int tipo = habilidades[l][c]; habilidades[l][c] = 0;
+                if (tipo == 1) { printf("SONAR ativado!\\n"); revelar_sonar(vis_jogador, cpu, l, c); }
+                if (tipo == 2) { printf("TIRO DUPLO ativado!\\n"); turno = 0; continue; }
+                if (tipo == 3) printf("REPARO ativado no inimigo!\\n");
+            }
+            turno = 1;
+        } else {
+            int l = rand() % N, c = rand() % N;
+            tentativa_tiro(jogador, navios_jogador, l, c);
+            turno = 0;
+        }
+    }
+}
+
+int tentativa_tiro(int tab[N][N], Navio navios[MAX_NAVIOS], int l, int c) {
+    if (tab[l][c] == 0) { tab[l][c] = 2; return 0; }
+    if (tab[l][c] == 1) {
+        tab[l][c] = 3;
+        for (int i = 0; i < MAX_NAVIOS; i++) {
+            Navio *nv = &navios[i];
+            if (nv->horizontal && l == nv->linha && c >= nv->coluna && c < nv->coluna + nv->tamanho)
+                nv->partes_vivas--;
+            else if (!nv->horizontal && c == nv->coluna && l >= nv->linha && l < nv->linha + nv->tamanho)
+                nv->partes_vivas--;
+            if (nv->partes_vivas <= 0) nv->vivo = 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+void atualizar_status_navios(Navio navios[MAX_NAVIOS]) {
+    for (int i = 0; i < MAX_NAVIOS; i++)
+        if (navios[i].partes_vivas <= 0) navios[i].vivo = 0;
+}
+
+void revelar_sonar(int tab_visivel[N][N], int tab_real[N][N], int l, int c) {
+    for (int i = l - 1; i <= l + 1; i++)
+        for (int j = c - 1; j <= c + 1; j++)
+            if (i >= 0 && i < N && j >= 0 && j < N)
+                tab_visivel[i][j] = (tab_real[i][j] == 1 ? 3 : 2);
+}
